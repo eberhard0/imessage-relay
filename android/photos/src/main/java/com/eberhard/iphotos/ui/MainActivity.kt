@@ -151,8 +151,8 @@ private fun PhotosScreen() {
                 if (running) Text(progress, style = MaterialTheme.typography.bodySmall)
                 else if (prefs.lastRunMs > 0) Text("Last run ${time(prefs.lastRunMs)}: ${prefs.lastRunNote}", style = MaterialTheme.typography.bodySmall)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { Backup.now(context); tick++ }, enabled = !running) { Text("Sync now") }
-                    if (failed > 0) OutlinedButton(onClick = { app.ledger.retryFailed(); Backup.now(context); tick++ }) { Text("Retry failed") }
+                    Button(onClick = { Backup.now(context, force = true); tick++ }, enabled = !running) { Text("Sync now") }
+                    if (failed > 0) OutlinedButton(onClick = { app.ledger.retryFailed(); Backup.now(context, force = true); tick++ }) { Text("Retry failed") }
                 }
             }
         }

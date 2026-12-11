@@ -92,13 +92,18 @@ object Backup {
         WorkManager.getInstance(context).enqueueUniqueWork(TRIGGER, ExistingWorkPolicy.KEEP, req)
     }
 
-    /** "Sync now" and the share sheet: ignore the schedule's constraints, try at once. */
-    fun now(context: Context) {
+    /**
+     * "Sync now" and the share sheet: ignore the schedule's constraints, try at once.
+     * [force] (the buttons) replaces a run that is waiting out a retry delay, which can be hours
+     * long after many failures; without it a tap did nothing.
+     */
+    fun now(context: Context, force: Boolean = false) {
         val req = OneTimeWorkRequestBuilder<BackupWorker>()
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
             .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
             .build()
-        WorkManager.getInstance(context).enqueueUniqueWork(NOW, ExistingWorkPolicy.KEEP, req)
+        val policy = if (force && !_running.value) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP
+        WorkManager.getInstance(context).enqueueUniqueWork(NOW, policy, req)
     }
 }
 
@@ -132,21 +137,29 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                 Backup.report(true, "Uploading ${i + 1} of ${pending.size}: ${item.name}")
                 runCatching { setForeground(foregroundInfo(pending.size - i, item.name)) }
                 val uri = Uri.parse(item.uri)
-                val sha = try {
+                val digest = try {
                     bridge.sha256(uri)
                 } catch (e: Exception) {
                     // Gone from the phone (deleted before it was sent): nothing to back up.
                     ledger.setState(item.id, "skipped", "File no longer on the phone")
                     continue
                 }
+                val sha = digest.sha
                 try {
-                    val status = bridge.upload(uri, item.name, item.size, sha)
+                    val status = bridge.upload(uri, item.name, digest.bytes, sha)
                     ledger.setState(item.id, "done", status, sha)
                     sent++
                     if (item.source == "share") runCatching { java.io.File(uri.path.orEmpty()).delete() }
                 } catch (e: BridgeException.Unreachable) {
+                    if (bridge.reachable()) {
+                        // The Mac is there, so it is this one file that won't go through. Don't let
+                        // it hold up everything behind it: mark it failed and carry on.
+                        failed++
+                        ledger.setState(item.id, "failed", "Upload broke off: ${e.message}")
+                        continue
+                    }
                     prefs.lastRunMs = System.currentTimeMillis()
-                    prefs.lastRunNote = if (bridge.tailscaleUp()) "The Mac didn't answer; will try again" else "Waiting for Tailscale; ${pending.size - sent} to send"
+                    prefs.lastRunNote = if (bridge.tailscaleUp()) "The Mac didn't answer (${e.message}); will try again" else "Waiting for Tailscale; ${pending.size - sent} to send"
                     return@withContext Result.retry()
                 } catch (e: BridgeException.Unauthorized) {
                     prefs.lastRunNote = "The Mac rejected the token: open the iMessage app, then Sync now"

@@ -16,10 +16,13 @@ import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
 sealed class BridgeException(message: String) : IOException(message) {
-    class Unreachable(cause: IOException) : BridgeException(cause.message ?: "unreachable")
+    class Unreachable(cause: IOException) : BridgeException(cause.message ?: cause.javaClass.simpleName)
     class Unauthorized : BridgeException("The Mac rejected the token")
     class Server(val code: String, message: String) : BridgeException(message)
 }
+
+/** A file's SHA-256 and how many bytes were really read for it. */
+data class Digest(val sha: String, val bytes: Long)
 
 @Serializable data class UploadReply(val status: String = "", val name: String = "", val imported_at: Long = 0)
 @Serializable data class ErrorReply(val error: String = "", val message: String = "")
@@ -67,19 +70,32 @@ class Bridge(private val context: Context, private val prefs: Prefs) {
         call(Request.Builder().url(prefs.baseUrl + "/v1/photos/have").post(json.encodeToString(HaveRequest.serializer(), HaveRequest(shas)).toRequestBody("application/json".toMediaType()))),
     )
 
-    /** SHA-256 of a content URI's bytes, streamed. */
-    fun sha256(uri: Uri): String {
+    /**
+     * SHA-256 of a content URI's bytes, streamed, with the byte count. The count is what the
+     * upload announces: the size the gallery reported at scan time goes stale when the camera
+     * or an edit rewrites the file, and an upload announced with the wrong length can never finish.
+     */
+    fun sha256(uri: Uri): Digest {
         val md = MessageDigest.getInstance("SHA-256")
+        var total = 0L
         context.contentResolver.openInputStream(uri)?.use { input ->
             val buf = ByteArray(256 * 1024)
             while (true) {
                 val n = input.read(buf)
                 if (n <= 0) break
                 md.update(buf, 0, n)
+                total += n
             }
         } ?: throw IOException("can't open $uri")
-        return md.digest().joinToString("") { "%02x".format(it) }
+        return Digest(md.digest().joinToString("") { "%02x".format(it) }, total)
     }
+
+    /** True when the Mac answers right now (short timeouts). */
+    fun reachable(): Boolean = runCatching {
+        val quick = http.newBuilder().connectTimeout(6, TimeUnit.SECONDS).readTimeout(8, TimeUnit.SECONDS).build()
+        quick.newCall(Request.Builder().url(prefs.baseUrl + "/v1/health").header("Authorization", "Bearer ${prefs.token}").build())
+            .execute().use { it.code in 200..499 }
+    }.getOrDefault(false)
 
     /** Streams the file to the Mac; returns "imported" or "duplicate". */
     fun upload(uri: Uri, name: String, size: Long, sha: String): String {

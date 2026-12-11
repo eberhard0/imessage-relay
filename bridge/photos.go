@@ -148,11 +148,13 @@ func (s *Server) photoUpload(w http.ResponseWriter, r *http.Request) {
 	closeErr := f.Close()
 	if copyErr != nil || closeErr != nil {
 		_ = os.Remove(path)
+		log.Printf("photos: upload of %s stopped after %d bytes: %v %v", name, size, copyErr, closeErr)
 		writeErr(w, http.StatusBadRequest, "upload", "the upload stopped before the file was complete")
 		return
 	}
 	if hex.EncodeToString(h.Sum(nil)) != sha {
 		_ = os.Remove(path)
+		log.Printf("photos: checksum mismatch for %s (%d bytes)", name, size)
 		writeErr(w, http.StatusBadRequest, "checksum", "the file arrived damaged (checksum mismatch); the phone will send it again")
 		return
 	}

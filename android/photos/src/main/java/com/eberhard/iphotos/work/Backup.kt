@@ -45,7 +45,19 @@ object Backup {
     val running: StateFlow<Boolean> = _running.asStateFlow()
     private val _progress = MutableStateFlow("")
     val progress: StateFlow<String> = _progress.asStateFlow()
-    internal fun report(running: Boolean, text: String = "") { _running.value = running; _progress.value = text }
+    /** Whole run, 0..1 (files finished plus the part of the current one), and the current file alone. */
+    private val _overall = MutableStateFlow(0f)
+    val overall: StateFlow<Float> = _overall.asStateFlow()
+    private val _file = MutableStateFlow(0f)
+    val file: StateFlow<Float> = _file.asStateFlow()
+    internal fun report(running: Boolean, text: String = "") {
+        _running.value = running; _progress.value = text
+        if (!running) { _overall.value = 0f; _file.value = 0f }
+    }
+    internal fun bars(index: Int, total: Int, filePart: Float) {
+        _file.value = filePart
+        _overall.value = if (total > 0) ((index + filePart) / total).coerceIn(0f, 1f) else 0f
+    }
 
     private fun constraints(context: Context): Constraints {
         val prefs = PhotosApplication.of(context).prefs
@@ -135,6 +147,7 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             var failed = 0
             for ((i, item) in pending.withIndex()) {
                 Backup.report(true, "Uploading ${i + 1} of ${pending.size}: ${item.name}")
+                Backup.bars(i, pending.size, 0f)
                 runCatching { setForeground(foregroundInfo(pending.size - i, item.name)) }
                 val uri = Uri.parse(item.uri)
                 val digest = try {
@@ -146,7 +159,9 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                 }
                 val sha = digest.sha
                 try {
-                    val status = bridge.upload(uri, item.name, digest.bytes, sha)
+                    val status = bridge.upload(uri, item.name, digest.bytes, sha) { sent ->
+                        if (digest.bytes > 0) Backup.bars(i, pending.size, (sent.toFloat() / digest.bytes).coerceIn(0f, 1f))
+                    }
                     ledger.setState(item.id, "done", status, sha)
                     sent++
                     if (item.source == "share") runCatching { java.io.File(uri.path.orEmpty()).delete() }

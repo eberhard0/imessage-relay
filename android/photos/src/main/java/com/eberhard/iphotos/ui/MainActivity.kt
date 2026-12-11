@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
@@ -148,8 +149,17 @@ private fun PhotosScreen() {
                 val done = counts["done"] ?: 0
                 val failed = counts["failed"] ?: 0
                 Text("$done sent · $pending waiting" + if (failed > 0) " · $failed failed" else "", style = MaterialTheme.typography.titleMedium)
-                if (running) Text(progress, style = MaterialTheme.typography.bodySmall)
-                else if (prefs.lastRunMs > 0) Text("Last run ${time(prefs.lastRunMs)}: ${prefs.lastRunNote}", style = MaterialTheme.typography.bodySmall)
+                if (running) {
+                    val overall by Backup.overall.collectAsStateWithLifecycle()
+                    val file by Backup.file.collectAsStateWithLifecycle()
+                    LinearProgressIndicator(progress = { overall }, modifier = Modifier.fillMaxWidth().height(8.dp))
+                    Text(progress + "  ·  ${(overall * 100).toInt()}%", style = MaterialTheme.typography.bodySmall)
+                    // Long videos: show this file's own progress too, so it doesn't look stuck.
+                    if (file > 0f && file < 1f) {
+                        LinearProgressIndicator(progress = { file }, modifier = Modifier.fillMaxWidth())
+                        Text("This file: ${(file * 100).toInt()}%", style = MaterialTheme.typography.bodySmall)
+                    }
+                } else if (prefs.lastRunMs > 0) Text("Last run ${time(prefs.lastRunMs)}: ${prefs.lastRunNote}", style = MaterialTheme.typography.bodySmall)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = { Backup.now(context, force = true); tick++ }, enabled = !running) { Text("Sync now") }
                     if (failed > 0) OutlinedButton(onClick = { app.ledger.retryFailed(); Backup.now(context, force = true); tick++ }) { Text("Retry failed") }

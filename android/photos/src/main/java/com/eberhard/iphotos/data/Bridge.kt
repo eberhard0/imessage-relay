@@ -98,17 +98,20 @@ class Bridge(private val context: Context, private val prefs: Prefs) {
     }.getOrDefault(false)
 
     /** Streams the file to the Mac; returns "imported" or "duplicate". */
-    fun upload(uri: Uri, name: String, size: Long, sha: String): String {
+    fun upload(uri: Uri, name: String, size: Long, sha: String, onSent: (Long) -> Unit = {}): String {
         val body = object : RequestBody() {
             override fun contentType() = "application/octet-stream".toMediaType()
             override fun contentLength(): Long = if (size > 0) size else -1
             override fun writeTo(sink: BufferedSink) {
                 context.contentResolver.openInputStream(uri)?.use { input ->
                     val buf = ByteArray(256 * 1024)
+                    var sent = 0L
                     while (true) {
                         val n = input.read(buf)
                         if (n <= 0) break
                         sink.write(buf, 0, n)
+                        sent += n
+                        onSent(sent)
                     }
                 } ?: throw IOException("can't open $uri")
             }
